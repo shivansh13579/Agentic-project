@@ -1,0 +1,45 @@
+fastapi
+uvicorn
+
+# Environment
+
+python-dotenv
+
+# Database
+
+sqlmodel
+sqlalchemy
+pymysql
+
+# Auth & Security
+
+passlib[bcrypt]
+bcrypt<4.0
+PyJWT
+email-validator
+
+# LangChain / LangGraph
+
+langgraph
+langchain-core
+langchain-openai
+langchain-community
+langchain-text-splitters
+
+# Vector DB
+
+chromadb
+
+# LLM / APIs
+
+openai
+requests
+
+# Search tool dependency
+
+ddgs
+
+pypdf
+
+
+# python -m pip install -r requirements.txt
