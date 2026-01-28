@@ -15,7 +15,6 @@ from app.core.state import AgentState
 from app.agents.supervisor import create_supervisor_node
 from app.agents.tools1 import comms_tools, analyst_tools
 from app.agents.tools.scheduler_tools import scheduler_tools
-from app.services.appointment.appointment_flow import handle_appointment_flow
 from app.models.appointment import Appointment
 
 # --- EXISTING SERVICES ---
@@ -56,15 +55,23 @@ class ChatService:
         # 1. Create a mini-graph state
         class WorkerState(TypedDict):
             messages: Annotated[List[BaseMessage], add_messages]
+            user_id: str
+            thread_id: str
 
         # 2. Bind tools to the LLM
         llm_with_tools = self.llm.bind_tools(tools)
 
         # 3. Define the LLM Node
         def call_model(state):
+            meta = f"""
+        UserID: {state.get('user_id')}
+        ThreadID: {state.get('thread_id')}
+        """
             messages = state["messages"]
+            messages_with_prompt = [
+            SystemMessage(content=system_prompt + meta)
+            ] + messages
             # Prepend the system prompt manually
-            messages_with_prompt = [SystemMessage(content=system_prompt)] + messages
             response = llm_with_tools.invoke(messages_with_prompt)
             return {"messages": [response]}
 
@@ -96,7 +103,6 @@ class ChatService:
         """
         Builds the Multi-Agent 'Star' Graph
         """
-        current_date_str = datetime.now().strftime("%A, %Y-%m-%d")
         scheduler_agent = self._create_worker_node(
             tools = scheduler_tools, 
             system_prompt=get_scheduler_prompt()   
@@ -163,7 +169,11 @@ class ChatService:
         config = {"configurable": {"thread_id": thread_id}}
         
         response = await self.chatbot.ainvoke(
-            {"messages": [HumanMessage(content=final_prompt)]},
+            {
+             "messages": [HumanMessage(content=final_prompt)],
+              "user_id": user_id,
+              "thread_id": thread_id
+            },
             config=config
         )
 

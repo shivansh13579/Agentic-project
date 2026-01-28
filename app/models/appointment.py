@@ -14,10 +14,13 @@ class Appointment(SQLModel, table=True):
     user_id: str = Field(index=True)
     thread_id: str = Field(index=True)
 
-    # Core booking fields
-    appointment_date: Optional[str] = None          # YYYY-MM-DD
-    start_time: Optional[str] = None                # HH:MM (24h)
-    duration_minutes: Optional[int] = None          # 30 / 60
+    user_name: str
+    user_email: str
+    user_phone: Optional[str] = None
+    reason: Optional[str] = Field(default=None)
+    appointment_date: Optional[str] = Field(default=None)        
+    start_time: Optional[str] = Field(default=None)          
+    duration_minutes: Optional[int] = Field(default=None)   
     timezone: str = Field(default="Asia/Kolkata")
 
     # Google Calendar

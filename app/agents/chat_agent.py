@@ -1,57 +1,51 @@
-from app.core.prompts import get_scheduler_prompt, get_supervisor_system_prompt
-from app.agents.supervisor import create_supervisor_node
-# ... baki imports same rahenge ...
-
-class ChatService:
-    def __init__(self):
-        self.api_key = os.getenv("OPENAI_API_KEY")
-        self.llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.7, api_key=self.api_key, streaming=True)
-        self.checkpointer = InMemorySaver()
-        self._initialize_supervisor_graph()
-
-    def _initialize_supervisor_graph(self):
-        # 1. Workers with clean prompts
-        scheduler_agent = self._create_worker_node(
-            tools=scheduler_tools, 
-            system_prompt=get_scheduler_prompt()
+@tool
+def save_appointment_details(
+    user_id: str,
+    thread_id: str,
+    reason: str = None,
+    date: str = None, 
+    time: str = None, 
+    duration: int = None
+):
+    """
+    Saves or updates appointment progress in the database.
+    Required: reason, date, time, duration.
+    """
+    with Session(engine) as session:
+        # Check for existing DRAFT in this thread
+        statement = select(Appointment).where(
+            Appointment.thread_id == thread_id, 
+            Appointment.status == "DRAFT"
         )
-        comms_agent = self._create_worker_node(
-            comms_tools, 
-            "You are a Communicator. Emails/WhatsApp bhejte waqt confirm karein ki tool ne success return kiya hai."
-        )
-        analyst_agent = self._create_worker_node(
-            analyst_tools, 
-            "You are an Analyst. Document se answers dein."
-        )
+        appt = session.exec(statement).first()
 
-        # 2. Supervisor Node with clean prompt
-        supervisor_node = create_supervisor_node(system_prompt=get_supervisor_system_prompt())
+        if not appt:
+            # Fetch user email from profile service (simulated here)
+            user_profile = get_user_profile(user_id) 
+            appt = Appointment(
+                user_id=user_id,
+                thread_id=thread_id,
+                user_name=user_profile.name,
+                user_email=user_profile.email,
+                status="DRAFT"
+            )
+            session.add(appt)
 
-        # 3. Build Graph
-        workflow = StateGraph(AgentState)
-        workflow.add_node("Supervisor", supervisor_node)
-        workflow.add_node("Scheduler", scheduler_agent)
-        workflow.add_node("Communicator", comms_agent)
-        workflow.add_node("Analyst", analyst_agent)
+        # Update fields as they arrive
+        if reason: appt.reason = reason
+        if date: appt.appointment_date = date
+        if time: appt.start_time = time
+        if duration: appt.duration_minutes = duration
 
-        # Edges: Workers hamesha Supervisor ko report karenge
-        workflow.add_edge("Scheduler", "Supervisor")
-        workflow.add_edge("Communicator", "Supervisor")
-        workflow.add_edge("Analyst", "Supervisor")
+        session.commit()
+        session.refresh(appt)
 
-        # Routing logic
-        workflow.add_conditional_edges(
-            "Supervisor",
-            lambda x: x["next"],
-            {
-                "Scheduler": "Scheduler",
-                "Communicator": "Communicator",
-                "Analyst": "Analyst",
-                "FINISH": END
-            }
-        )
-
-        workflow.add_edge(START, "Supervisor")
-        self.chatbot = workflow.compile(checkpointer=self.checkpointer)
-
-    # process_message and process_message_stream methods same rahengi...
+        # Check what is still missing
+        missing = []
+        if not appt.reason: missing.append("Reason for meeting")
+        if not appt.appointment_date: missing.append("Date")
+        if not appt.start_time: missing.append("Time")
+        
+        if missing:
+            return f"Progress saved. I still need: {', '.join(missing)}."
+        return "Everything is ready. I will now show you a summary for confirmation."

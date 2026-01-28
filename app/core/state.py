@@ -7,8 +7,8 @@ class AgentState(TypedDict):
     # 'messages' holds the entire conversation history
     messages: Annotated[List[BaseMessage], add_messages]
     # 'next' tells the graph which node to visit next (e.g., "Scheduler", "FINISH")
+    next: str
     user_id: str
     thread_id: str
-    next: str
-
+    
     appointment: Optional[Appointment]
