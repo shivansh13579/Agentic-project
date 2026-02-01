@@ -1,7 +1,7 @@
 import uuid
 import os
 import logging 
-from typing import TypedDict, Annotated, List, Literal
+from typing import TypedDict, Annotated, List
 
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, SystemMessage, BaseMessage
@@ -9,13 +9,11 @@ from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.prebuilt import ToolNode
 from langgraph.graph.message import add_messages
-
+ 
 # --- IMPORTS FOR AGENTS ---
 from app.core.state import AgentState 
 from app.agents.supervisor import create_supervisor_node
 from app.agents.tools1 import comms_tools, analyst_tools
-from app.agents.tools.scheduler_tools import scheduler_tools
-from app.models.appointment import Appointment
 
 # --- EXISTING SERVICES ---
 from app.services.thread_service import thread_service
@@ -23,8 +21,11 @@ from app.services.message_service import message_service
 from app.services.rag_service import rag_service
 from datetime import datetime
 
+from app.services.appointment.booking_engine import booking_engine
+from app.services.appointment.booking_parser import extract_booking_fields
+
 # promts
-from app.core.promts import get_scheduler_prompt,get_supervisor_system_prompt
+from app.core.promts import get_supervisor_system_prompt
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
@@ -55,21 +56,17 @@ class ChatService:
         # 1. Create a mini-graph state
         class WorkerState(TypedDict):
             messages: Annotated[List[BaseMessage], add_messages]
-            user_id: str
-            thread_id: str
+            
 
         # 2. Bind tools to the LLM
         llm_with_tools = self.llm.bind_tools(tools)
 
         # 3. Define the LLM Node
         def call_model(state):
-            meta = f"""
-        UserID: {state.get('user_id')}
-        ThreadID: {state.get('thread_id')}
-        """
+           
             messages = state["messages"]
             messages_with_prompt = [
-            SystemMessage(content=system_prompt + meta)
+            SystemMessage(content=system_prompt)
             ] + messages
             # Prepend the system prompt manually
             response = llm_with_tools.invoke(messages_with_prompt)
@@ -103,10 +100,6 @@ class ChatService:
         """
         Builds the Multi-Agent 'Star' Graph
         """
-        scheduler_agent = self._create_worker_node(
-            tools = scheduler_tools, 
-            system_prompt=get_scheduler_prompt()   
-        )
         comms_agent = self._create_worker_node(
             comms_tools, 
             "You are a Communicator. Send emails and WhatsApp messages."
@@ -117,19 +110,17 @@ class ChatService:
         )
 
         # --- B. Create the Supervisor ---
-        supervisor_node = create_supervisor_node(system_prompt=get_supervisor_system_prompt())
+        supervisor_node = create_supervisor_node("Route general questions to Analyst, messages to Communicator.")
 
         # --- C. Build the Main Graph ---
         workflow = StateGraph(AgentState)
 
         # Add Nodes
         workflow.add_node("Supervisor", supervisor_node)
-        workflow.add_node("Scheduler", scheduler_agent)
         workflow.add_node("Communicator", comms_agent)
         workflow.add_node("Analyst", analyst_agent)
 
         # Add Edges (Workers always report back to Supervisor)
-        workflow.add_edge("Scheduler", "Supervisor")
         workflow.add_edge("Communicator", "Supervisor")
         workflow.add_edge("Analyst", "Supervisor")
 
@@ -138,7 +129,6 @@ class ChatService:
             "Supervisor",
             lambda x: x["next"], 
             {
-                "Scheduler": "Scheduler",
                 "Communicator": "Communicator",
                 "Analyst": "Analyst",
                 "FINISH": END
@@ -165,6 +155,32 @@ class ChatService:
         return final_prompt
 
     async def process_message(self, message: str, thread_id: str, user_id: str):
+        print("🔥 NEW VERSION OF process_message LOADED")
+
+        booking_keywords = ["book", "appointment", "schedule", "call","meet"]
+        
+        appt = booking_engine.load_or_create(user_id, thread_id)
+        if appt.status == "DRAFT" \
+           or any(k in message.lower() for k in booking_keywords) \
+           or message.lower() in ["yes","confirm"]:
+            data = extract_booking_fields(message)
+            appt = booking_engine.update_fields(appt,data)
+
+            missing = booking_engine.missing_fields(appt)
+
+            if missing:
+                reply = booking_engine.ask_next_question(missing)
+
+            elif message.lower() in ["yes", "confirm"]:
+                reply = booking_engine.finalize(appt)
+            
+            else:
+                reply = booking_engine.summary(appt)
+            
+            saved = await message_service.add_message(thread_id,user_id,"assistant",reply)
+            thread_service.increment_message_count(thread_id)
+            return saved 
+
         final_prompt = await self._prepare_chat_context(message, thread_id, user_id)
         config = {"configurable": {"thread_id": thread_id}}
         
@@ -179,9 +195,9 @@ class ChatService:
 
         # The final message usually comes from the last worker or the Supervisor's final summary
         ai_text = response["messages"][-1].content
-        saved_msg = await message_service.add_message(thread_id, user_id, "assistant", ai_text)
+        response = await message_service.add_message(thread_id, user_id, "assistant", ai_text)
         thread_service.increment_message_count(thread_id)
-        return saved_msg
+        return response
 
     async def process_message_stream(self, message: str, thread_id: str, user_id: str):
         """
