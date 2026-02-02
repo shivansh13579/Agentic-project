@@ -30,4 +30,31 @@ class RagService:
             f"USER QUESTION:\n{query}"
         )
 
+    
+    def query_document(self,user_id: str, thread_id: str,question: str) -> str:
+        """
+        Pure document Q&A (used when mode == DOCUMENT)
+        """
+        vectorstore = get_thread_vectorstore(user_id,thread_id)
+
+        if not vectorstore or vectorstore._collection.count() == 0:
+            return "❌ No document uploaded for this chat."
+        
+        docs = vectorstore.similarity_search(question,k=4)
+
+        if not docs: 
+            return "I couldn't find anything related in the document."
+        
+        context = "\n\n".join(d.page_content for d in docs)
+
+        return f"""
+Use the following document content to answer clearly.
+
+DOCUMENT:
+{context}
+
+QUESTION:
+{question}
+"""
+
 rag_service = RagService()

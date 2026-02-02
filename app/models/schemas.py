@@ -6,6 +6,7 @@ from datetime import datetime
 class ChatMessage(BaseModel):
     content: str
     thread_id: str = "default-thread"
+    conversation_state: str
 
 
 class ChatResponse(BaseModel):

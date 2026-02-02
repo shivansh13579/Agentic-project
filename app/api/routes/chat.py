@@ -13,7 +13,7 @@ router = APIRouter()
 @router.post("/message", response_model=ChatResponse)
 async def send_message(message: ChatMessage,user_id: str = Depends(get_current_user)):
     """Send a chat message and get response"""
-    response = await chat_service.process_message(message.content, message.thread_id,user_id)
+    response = await chat_service.process_message(message.content, message.thread_id,message.conversation_state,user_id)
     return ChatResponse(**response.dict())
 
 
